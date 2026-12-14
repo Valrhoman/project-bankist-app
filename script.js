@@ -65,6 +65,7 @@ const containerApp = document.querySelector('.app');
 const containerMovements = document.querySelector('.movements');
 
 const btnLogin = document.querySelector('.login__btn');
+const loginHint = document.querySelector('.login-hint');
 const btnTransfer = document.querySelector('.form__btn--transfer');
 const btnLoan = document.querySelector('.form__btn--loan');
 const btnClose = document.querySelector('.form__btn--close');
@@ -109,20 +110,30 @@ const formatCur = function (value, locale, currency) {
   }).format(value);
 };
 
+let sorted = false;
+
+const setSorted = function (isSorted) {
+  sorted = isSorted;
+  btnSort.setAttribute('aria-pressed', sorted);
+};
+
 const displayMovements = function (acc, sort = false) {
   containerMovements.innerHTML = '';
 
-  const movs = sort
-    ? acc.movements.slice().sort((a, b) => a - b)
-    : acc.movements;
+  const movs = acc.movements.map((mov, i) => ({
+    mov,
+    date: acc.movementsDates[i],
+  }));
 
-  movs.forEach(function (mov, i) {
-    const type = mov > 0 ? 'deposit' : 'withdrawal';
+  if (sort) movs.sort((a, b) => a.mov - b.mov);
 
-    const date = new Date(acc.movementsDates[i]);
+  movs.forEach(function (obj, i) {
+    const type = obj.mov > 0 ? 'deposit' : 'withdrawal';
+
+    const date = new Date(obj.date);
     const displayDate = formatMovementDate(date, acc.locale);
 
-    const formatttedMov = formatCur(mov, acc.locale, acc.currency);
+    const formatttedMov = formatCur(obj.mov, acc.locale, acc.currency);
 
     const html = `
       <div class="movements__row">
@@ -179,7 +190,7 @@ createUsernames(accounts);
 
 const updateUI = function (acc) {
   // Display movements
-  displayMovements(acc);
+  displayMovements(acc, sorted);
 
   // Display balance
   calcDisplayBalance(acc);
@@ -188,38 +199,60 @@ const updateUI = function (acc) {
   calcDisplaySummary(acc);
 };
 
+const LOG_OUT_SEC = 30;
+
+let currentAccount, timer;
+let logOutTime = LOG_OUT_SEC;
+let lastActivityReset = 0;
+
+const renderLogOutTimer = function () {
+  const min = String(Math.trunc(logOutTime / 60)).padStart(2, 0);
+  const sec = String(logOutTime % 60).padStart(2, 0);
+  labelTimer.textContent = `${min}:${sec}`;
+};
+
+const stopLogOutTimer = function () {
+  clearInterval(timer);
+  timer = null;
+};
+
 const startLogOutTimer = function () {
   const tick = function () {
-    const min = String(Math.trunc(time / 60)).padStart(2, 0);
-    const sec = String(time % 60).padStart(2, 0);
-
-    // In each call, print the remaining time to UI
-    labelTimer.textContent = `${min}:${sec}`;
+    logOutTime--;
+    renderLogOutTimer();
 
     // When 0 seconds, stop timer and log out user
-    if (time === 0) {
-      clearInterval(timer);
+    if (logOutTime === 0) {
+      stopLogOutTimer();
       labelWelcome.textContent = 'Log in to get started';
       containerApp.style.opacity = 0;
+      loginHint.style.display = '';
+      setSorted(false);
     }
-
-    // Decrease 1s
-    time--;
   };
 
-  // Set time to 5 minutes
-
-  let time = 30;
-
-  // Call the timer every second
-  tick();
-  const timer = setInterval(tick, 1000);
-  return timer;
+  stopLogOutTimer();
+  logOutTime = LOG_OUT_SEC;
+  renderLogOutTimer();
+  lastActivityReset = Date.now();
+  timer = setInterval(tick, 1000);
 };
+
+// Any activity during a session starts the 30s countdown over.
+// Bursts of movement share one restart so the interval is not rescheduled every pixel.
+const resetLogOutTimer = function () {
+  if (!timer) return;
+  const now = Date.now();
+  if (now - lastActivityReset < 250) return;
+  startLogOutTimer();
+};
+
+['mousemove', 'keydown', 'pointerdown', 'scroll', 'wheel', 'touchstart'].forEach(
+  eventName => document.addEventListener(eventName, resetLogOutTimer)
+);
 
 ///////////////////////////////////////
 // Event handlers
-let currentAccount, timer;
 
 // Lecture 176: Adding Dates to "Bankist" App
 // FAKE ALWAYS LOGGED IN
@@ -258,6 +291,7 @@ btnLogin.addEventListener('click', function (e) {
       currentAccount.owner.split(' ')[0]
     }`;
     containerApp.style.opacity = 100;
+    loginHint.style.display = 'none';
 
     // Create current date and time
     const now = new Date();
@@ -288,10 +322,10 @@ btnLogin.addEventListener('click', function (e) {
 
     // lecture 181: Implementing a Countdown Timer
     // Timer
-    if (timer) clearInterval(timer);
-    timer = startLogOutTimer();
+    startLogOutTimer();
 
     // Update UI
+    setSorted(false);
     updateUI(currentAccount);
   }
 });
@@ -320,10 +354,6 @@ btnTransfer.addEventListener('click', function (e) {
 
     // Update UI
     updateUI(currentAccount);
-
-    // Reset Timer
-    clearInterval(timer);
-    timer = startLogOutTimer();
   }
 });
 
@@ -342,10 +372,6 @@ btnLoan.addEventListener('click', function (e) {
 
       // Update UI
       updateUI(currentAccount);
-
-      // Reset Timer
-      clearInterval(timer);
-      timer = startLogOutTimer();
     }, 2500);
   }
   inputLoanAmount.value = '';
@@ -369,16 +395,17 @@ btnClose.addEventListener('click', function (e) {
 
     // Hide UI
     containerApp.style.opacity = 0;
+    setSorted(false);
+    stopLogOutTimer();
   }
 
   inputCloseUsername.value = inputClosePin.value = '';
 });
 
-let sorted = false;
 btnSort.addEventListener('click', function (e) {
   e.preventDefault();
-  displayMovements(currentAccount, !sorted);
-  sorted = !sorted;
+  setSorted(!sorted);
+  displayMovements(currentAccount, sorted);
 });
 
 /////////////////////////////////////////////////
